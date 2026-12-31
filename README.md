@@ -54,6 +54,8 @@ What to keep in mind:
 - **The JavaScript times jump around.** The same code took 48 to 85 µs per analysis from one start of Node to the next.
 - **The last row is an estimate.** The audio thread has no `performance.now()`, only `Date.now()` in whole milliseconds. Its rounding
   evens out over 20,000 blocks, so the mean is usable, but single blocks can't be timed there.
+- **Close the browser's developer tools before you trust the panel.** The debugger slows Wasm down and leaves JavaScript alone. With it on,
+  Blood went from about 16 to 25 µs per analysis in Chromium 159, and JavaScript stayed at about 40.
 - **Your machine will differ.** The page times both engines on yours and shows it in the corner.
 
 ## Do the two agree?
