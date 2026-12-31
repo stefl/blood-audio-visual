@@ -116,7 +116,7 @@ The same work timed off the audio thread, in Node. Nanoseconds for one voice to 
 
 ### Runs that are not in the tables
 
-- **Three on the Mac were thrown out.** The whole browser was about 6 times slower than usual, with the picture at 9 to 17 fps. Blood reached 0, 176 and 0 voices,
+- **Three on the Mac were thrown out.** The whole browser was about 6 times slower than usual, with the picture at 2 to 17 fps. Blood reached 0, 176 and 0 voices,
   and JavaScript 48, 160 and 0. macOS may have given the browser low priority: that happened to a later test run, but nobody checked at the time.
   The page now refuses to judge a result this low. For the tables above, a script watched for lowered priority and found none.
 - **Three earlier good ones on the Mac** gave Blood 41,376, 44,736 and 45,920 voices, and JavaScript 12,000, 11,952 and 11,840.
