@@ -47,8 +47,8 @@ The Wasm module is **22,623 bytes, or 10,250 gzipped**. The analyser alone was 1
 
 What to keep in mind:
 
-- **Part of the gap is SIMD.** Blood's FFT uses 4-wide SIMD, and JavaScript has no way to ask for it. With the SIMD
-  taken out, an analysis took Blood roughly 18 to 35 µs, so it stayed ahead.
+- **Part of the gap is SIMD.** Blood's FFT uses 4-wide SIMD, and JavaScript has no way to ask for it. With SIMD
+  switched off, an analysis took Blood 21 µs on the same Xeon, so it stayed ahead.
 - **The JavaScript was not held back.** It uses typed arrays made once and creates no garbage per block. Rounding every step to
   32 bits, storing everything as 64-bit floats, and stepping the indexes by hand were all tried. None was reliably faster.
 - **The JavaScript times jump around.** The same code took 48 to 85 µs per analysis from one start of Node to the next.
@@ -64,29 +64,66 @@ Analysing one track is too easy to tell the two apart by ear. **Push it** adds a
 synth voices in D minor, each a sawtooth through its own moving filter, all computed on the audio thread by the engine you picked.
 **Find the limit** adds voices to each engine until the sound breaks up.
 
-**Blood played about 3.5 to 5 times as many voices before the sound broke up.** All in Chromium 159:
+**Blood played almost 4 times as many voices as JavaScript, and as many as Rust.** Nearly all of that lead is SIMD, which does four sums in
+one instruction and which JavaScript doesn't have. With SIMD switched off, Blood, Rust and JavaScript came out level.
 
-| Machine | Blood | JavaScript | Ratio |
-|---|---:|---:|---:|
-| Apple M3 Max, picture at 60 fps | 41,376 | 12,000 | 3.4 |
-| | 44,736 | 11,952 | 3.7 |
-| | 45,920 | 11,840 | 3.9 |
-| Shared Xeon at 2.3 GHz, no picture | 35,568 | 6,528 | 5.4 |
-| | 29,216 | 7,392 | 4.0 |
-| | 28,880 | 7,104 | 4.1 |
-| | 30,976 | 6,896 | 4.5 |
+Voices before the sound broke up, on an Apple M3 Max with the picture running at 60 fps in Chromium 159:
 
-*`npm run limit` on the Xeon, and the live page in a headless window on the Mac. The last clean count, found to within about 5%.
-Three earlier runs on the Mac are left out: the whole browser was about 6 times slower than usual, and neither engine passed 200 voices.*
+| | Round 1 | Round 2 | Round 3 | Mean | Against JavaScript |
+|---|---:|---:|---:|---:|---:|
+| Blood, SIMD | 47,568 | 45,712 | 40,432 | 44,571 | 3.8 |
+| Rust, SIMD | 46,448 | 43,232 | 45,824 | 45,168 | 3.9 |
+| Blood, no SIMD | 11,712 | 11,200 | 11,968 | 11,627 | 1.0 |
+| Rust, no SIMD | 11,648 | 12,288 | 11,840 | 11,925 | 1.0 |
+| JavaScript, mean of 4 a round | 11,724 | 11,560 | 11,528 | 11,604 | 1 |
 
-- **Most of that is probably SIMD.** Thousands of identical voices suit it perfectly, and JavaScript has no SIMD. The same Blood code
-  without it was about 1.6 times as fast as the JavaScript, against 4.8 times with it (Node on the Xeon, off the audio thread).
-- **Both versions were tuned.** The obvious JavaScript, one voice at a time, was 2.6 times slower than what is here. It computes four
-  voices together, written out by hand, because eight was slower again. Blood computes sixteen, which was the fastest of 4, 8 and 16.
+*`PICTURE=1 npm run compare -- 3`. All 12 runs of the page are here. JavaScript ran in each of them, next to one of the others.*
+
+The same work timed off the audio thread, in Node. Nanoseconds for one voice to play one block, median of 15 turns:
+
+| | Apple M3 Max | Against JavaScript | Xeon, 2.3 GHz | Against JavaScript |
+|---|---:|---:|---:|---:|
+| Blood, SIMD | 54.3 | 4.0 | 58.5 | 4.8 |
+| Rust, SIMD | 54.5 | 4.0 | 60.5 | 4.6 |
+| Blood, no SIMD | 213.8 | 1.0 | 231.5 | 1.2 |
+| Rust, no SIMD | 214.1 | 1.0 | 237.6 | 1.2 |
+| JavaScript | 215.6 | 1 | 277.9 | 1 |
+
+*`npm run compare`, Node 26.12 on the Mac and 22.24 on the Xeon.*
+
+### Method
+
+- **One page, one job.** Each run opens the real page with its Wasm file swapped, and presses "Find the limit". The Rust module has the same
+  exports and memory layout. It leaves out the track analysis, which takes about 0.3% of the audio thread's time.
 - **"Breaks up" means** the audio thread needed more time than the sound lasts, its clock fell behind, or the browser counted an
-  underrun. A break at under 85% load is tried once more, because other programs can cause one.
-- **It is still the same sound.** `npm test` checks that the two choirs never differ by more than 0.001, up to the full 262,144 voices.
-- **Developer tools must be closed here too,** or Blood's number comes out too low.
+  underrun. The answer is the last clean count, found to within about 5%. A break at under 85% load is tried once more, because other
+  programs can cause one.
+- **It is the same sound.** `npm test` checks that no version differs from the JavaScript by more than 0.001, up to the full 262,144 voices.
+- **Every version was tuned by hand.** A filter waits for its own last sample, so working on several voices at once is faster in all of
+  them. Each version uses the best of the sizes tried: 16 voices for Blood and Rust with SIMD, four for the rest. In Rust, 32 was up to 2% faster than 16. The obvious
+  JavaScript, one voice at a time, was 2.6 times slower than what is here.
+- **"No SIMD" is checked.** Blood's compiler turns plain code into SIMD by itself, so it is switched off in the compiler as well. `npm test` confirms
+  that those two files contain no SIMD instructions.
+- **The code is all here.** `dsp/choir.blood`, `src/js-choir.ts`, `compare/rust`, and `compare/blood-scalar`. `npm run compare:build` builds the last two.
+
+### What this doesn't show
+
+- **It is one job, and it suits SIMD perfectly.** Thousands of identical voices are the best case. The track analysis above has a smaller lead.
+- **It is two machines and one browser engine.** Safari and Firefox have not been tried.
+- **Rust and Blood both compile through LLVM,** so a tie between them on a small loop is what you would hope for, not a surprise.
+- **Relaxed SIMD was not tried.** It could speed up the Rust version a little more on some processors.
+- **The machines were not idle.** Other programs were running on the Mac, with a load average of 10 to 15.
+
+### Runs that are not in the tables
+
+- **Three on the Mac were thrown out.** The whole browser was about 6 times slower than usual, with the picture at 9 to 17 fps. Blood reached 0, 176 and 0 voices,
+  and JavaScript 48, 160 and 0. macOS may have given the browser low priority: that happened to a later test run, but nobody checked at the time.
+  The page now refuses to judge a result this low. For the tables above, a script watched for lowered priority and found none.
+- **Three earlier good ones on the Mac** gave Blood 41,376, 44,736 and 45,920 voices, and JavaScript 12,000, 11,952 and 11,840.
+- **Eight on the shared Xeon,** with no picture. Blood reached 28,880 to 35,568 voices in five of them. The other three were one each of Rust (37,856), Blood without SIMD (9,008)
+  and Rust without SIMD (7,216). JavaScript reached 6,400 to 8,352.
+
+Close the browser's developer tools before you try it, or Blood's number comes out too low.
 
 ## Do the two agree?
 
@@ -141,6 +178,6 @@ npm run deploy       # Cloudflare; check `npx wrangler whoami` first, and set CL
 Keys: **B** switches between Blood and JS, **H** hides everything for a clean recording, **Space** pauses.
 
 The built `analyser.wasm` is in the repository, so you only need Blood to change the DSP: install 0.0.28, then `npm run wasm`.
-`scripts/build-track.sh` renders the music again. `scripts/bench-browser.ts`, `scripts/limit.ts` and `scripts/stills.ts` need Playwright.
+`scripts/build-track.sh` renders the music again. `scripts/bench-browser.ts`, `scripts/limit.ts`, `scripts/compare.ts` and `scripts/stills.ts` need Playwright.
 
 MIT licensed. The typeface is Archivo, under the SIL Open Font License.
