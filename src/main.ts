@@ -8,6 +8,9 @@ const find = <T extends HTMLElement = HTMLElement>(id: string) => document.getEl
 const message = find("message");
 const say = (text: string) => { message.textContent = text; };
 
+// The page got this far, so `index.html` may reload again after the next update.
+sessionStorage.removeItem("reloaded");
+
 const assets = loadAssets();
 assets.catch(() => say("The track or the WebAssembly module did not load. Reload the page to try again."));
 
@@ -35,7 +38,7 @@ try {
   say(`${error instanceof NoWebGpu ? error.message : "The picture could not start."} The visual needs WebGPU: try an up-to-date Chrome, Edge or Safari. You can still play the track and see the numbers.`);
 }
 
-const speed = { frames: 0, since: performance.now(), slow: 0, scale: 1 };
+const speed = { frames: 0, since: performance.now(), slow: 0, scale: 1, fpsBefore: 0, settled: false };
 let last = performance.now();
 function draw(now: number): void {
   const seconds = (now - last) / 1000;
@@ -62,19 +65,31 @@ function showStats(now: number): void {
   speed.since = now;
   if (renderer && !paused) {
     find("fps").textContent = `${Math.round(fps)} fps`;
-    // Two slow seconds in a row: draw fewer pixels rather than fewer frames. A handful of frames means the
-    // browser is holding back a page nobody can see, not that the graphics card is slow.
-    speed.slow = fps > 8 && fps < 45 ? speed.slow + 1 : 0;
-    if (speed.slow >= 2 && speed.scale > 0.45) {
-      speed.scale *= 0.8;
-      speed.slow = 0;
-      renderer.setScale(speed.scale);
-    }
+    adjustScale(fps);
   }
   if (!audio) return;
   find("onsets").textContent = String(motion.onsets);
   const { late, missed, blocks } = audio.stats;
   find("late").textContent = `${late + missed} of ${blocks.toLocaleString("en")}`;
+}
+
+/**
+ * After two slow seconds, draws fewer pixels rather than fewer frames. If that did not help, something else
+ * holds the frame rate back, such as power saving or a hidden window, so it returns to where it was and stops.
+ */
+function adjustScale(fps: number): void {
+  if (speed.settled || !renderer) return;
+  speed.slow = fps < 45 ? speed.slow + 1 : 0;
+  if (speed.slow < 2) return;
+  speed.slow = 0;
+  if (speed.fpsBefore > 0 && fps < speed.fpsBefore * 1.1) {
+    speed.scale /= 0.8;
+    speed.settled = true;
+  } else if (speed.scale > 0.45) {
+    speed.fpsBefore = fps;
+    speed.scale *= 0.8;
+  }
+  renderer.setScale(speed.scale);
 }
 
 const meter = find<HTMLCanvasElement>("meter").getContext("2d")!;
