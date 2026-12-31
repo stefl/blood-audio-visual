@@ -14,6 +14,8 @@
     "bench": "node scripts/bench.ts",
     "bench:browser": "node scripts/bench-browser.ts",
     "limit": "node scripts/limit.ts",
+    "compare": "node scripts/compare.ts",
+    "compare:build": "node scripts/build-compare.ts",
     "deploy": "npm run build && wrangler deploy"
   },
   "devDependencies": {

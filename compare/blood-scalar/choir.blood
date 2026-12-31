@@ -1,0 +1,176 @@
+/// `dsp/choir.blood` without SIMD, to show how much of its speed SIMD brings. Only `One`, `group` and
+/// the size of the mix differ.
+namespace choir
+
+pub const VOICES: u64 = 262144
+/// Filters move once per piece. A longer block is cut into pieces of this length.
+const PIECE: u64 = 128
+const TURN: f32 = 0.0000000004656612873077393
+
+@repr(C)
+pub struct Choir {
+    pub mix_l: [f32; 128]
+    pub mix_r: [f32; 128]
+    /// A whole turn is 2^32, so the oscillators wrap by overflow.
+    pub phase: [i32; 262144]
+    pub step: [i32; 262144]
+    pub lfo: [i32; 262144]
+    pub lfo_step: [i32; 262144]
+    pub ic1: [f32; 262144]
+    pub ic2: [f32; 262144]
+    pub cutoff: [f32; 262144]
+    pub gain_l: [f32; 262144]
+    pub gain_r: [f32; 262144]
+    pub level: f32
+    pub glide: f32
+    pub pad_0: u32
+    pub pad_1: u32
+}
+
+/// D minor, spread over five octaves, as semitones above D1.
+const NOTES: [f64; 16] = [0.0, 12.0, 12.0, 19.0, 24.0, 24.0, 27.0, 31.0, 36.0, 36.0, 39.0, 43.0, 48.0, 48.0, 51.0, 55.0]
+
+/// The next value of a small random generator, which JavaScript can repeat exactly.
+@overflow(wrap)
+fn next(seed: u32) -> u32 { seed * 1664525 + 1013904223 }
+
+/// The top bits of a random value, 0 to 1.
+fn unit(seed: u32) -> f64 { (seed >> 8).to_f64() / 16777216.0 }
+
+/// Tunes every voice for `rate` Hz. The memory must be zeroed first.
+pub fn setup(mut c: Choir, rate: f32) {
+    let hz = rate.to_f64()
+    let seed: u32 = 1
+    for v in 0..VOICES {
+        seed = next(seed)
+        let cents = (unit(seed) - 0.5) * 24.0
+        seed = next(seed)
+        c.phase[v] = ((unit(seed) - 0.5) * 4294967294.0).to_i32()
+        seed = next(seed)
+        c.lfo[v] = ((unit(seed) - 0.5) * 4294967294.0).to_i32()
+        seed = next(seed)
+        let sweep = 0.05 + unit(seed) * 0.3
+        seed = next(seed)
+        let pan = unit(seed) * std.f64.PI * 0.5
+        let note = NOTES[v & 15]
+        let pitch = 36.708 * std.f64.exp((note + cents / 100.0) / 12.0 * std.f64.ln(2.0))
+        c.step[v] = (pitch / hz * 4294967296.0).to_i32()
+        c.lfo_step[v] = (sweep * PIECE.to_f64() / hz * 4294967296.0).to_i32()
+        let open = std.f64.min(pitch * 4.0 + 200.0, 5000.0)
+        c.cutoff[v] = (std.f64.PI * open / hz).to_f32()
+        c.gain_l[v] = std.f64.cos(pan).to_f32()
+        c.gain_r[v] = std.f64.sin(pan).to_f32()
+    }
+    c.glide = (1.0 - std.f64.exp(-1.0 / (0.02 * hz))).to_f32()
+}
+
+/// One voice, held in locals while it sings.
+struct One {
+    phase: i32
+    step: i32
+    ic1: f32
+    ic2: f32
+    g: f32
+    a1: f32
+    a2: f32
+    gain_l: f32
+    gain_r: f32
+}
+
+/// Loads voice `v`, and moves its filter on by one piece.
+@inline(always) @overflow(wrap)
+fn wake(mut c: Choir, v: u64) -> One {
+    let sweep = c.lfo[v] + c.lfo_step[v]
+    c.lfo[v] = sweep
+    let g = c.cutoff[v] * (std.f32.abs(sweep.to_f32() * TURN) * 1.2 + 0.4)
+    let a1 = 1.0 / (1.0 + g * (g + 0.7))
+    One {
+        phase: c.phase[v]
+        step: c.step[v]
+        ic1: c.ic1[v]
+        ic2: c.ic2[v]
+        g: g
+        a1: a1
+        a2: g * a1
+        gain_l: c.gain_l[v]
+        gain_r: c.gain_r[v]
+    }
+}
+
+/// The next sample: a sawtooth through a state-variable low-pass.
+@inline(always) @overflow(wrap)
+fn tick(mut f: One) -> f32 {
+    f.phase = f.phase + f.step
+    let saw = f.phase.to_f32() * TURN
+    let v1 = f.a1 * f.ic1 + f.a2 * (saw - f.ic2)
+    let v2 = f.ic2 + f.g * v1
+    f.ic1 = v1 + v1 - f.ic1
+    f.ic2 = v2 + v2 - f.ic2
+    v2
+}
+
+@inline(always)
+fn rest(f: One, mut c: Choir, v: u64) {
+    c.phase[v] = f.phase
+    c.ic1[v] = f.ic1
+    c.ic2[v] = f.ic2
+}
+
+/// Four voices for `n` samples, added to the mix: the fastest of 2, 4 and 8.
+fn group(mut c: Choir, v: u64, n: u64) {
+    let p = wake(mut c, v + 0)
+    let q = wake(mut c, v + 1)
+    let r = wake(mut c, v + 2)
+    let s = wake(mut c, v + 3)
+    for i in 0..n {
+        let p_out = tick(mut p)
+        let q_out = tick(mut q)
+        let r_out = tick(mut r)
+        let s_out = tick(mut s)
+        c.mix_l[i] += p_out * p.gain_l + q_out * q.gain_l + r_out * r.gain_l + s_out * s.gain_l
+        c.mix_r[i] += p_out * p.gain_r + q_out * q.gain_r + r_out * r.gain_r + s_out * s.gain_r
+    }
+    rest(p, mut c, v + 0)
+    rest(q, mut c, v + 1)
+    rest(r, mut c, v + 2)
+    rest(s, mut c, v + 3)
+}
+
+/// Adds the first `voices` voices, rounded down to a multiple of 16, to a block of any length.
+pub fn sing(mut c: Choir, voices: u32, mut left: [f32], mut right: [f32]) {
+    let count = std.num.min(voices.to_u64(), VOICES) & ~15
+    if count == 0 {
+        c.level = 0.0
+        return
+    }
+    // Voices that are not in step add up like noise, so this keeps the loudness level.
+    let target = 0.5 / std.f32.sqrt(count.to_f32() + 16.0)
+    // Turn down at once for more voices, and glide up for fewer, so a big step cannot blast.
+    if c.level > target { c.level = target }
+    let from: u64 = 0
+    while from < left.len() {
+        let n = std.num.min(PIECE, left.len() - from)
+        for i in 0..128 { c.mix_l[i] = 0.0 }
+        for i in 0..128 { c.mix_r[i] = 0.0 }
+        let v: u64 = 0
+        while v < count {
+            group(mut c, v, n)
+            v += 4
+        }
+        for i in 0..n {
+            c.level += (target - c.level) * c.glide
+            left[from + i] += c.mix_l[i] * c.level
+            right[from + i] += c.mix_r[i] * c.level
+        }
+        from += n
+    }
+}
+
+@export("an_choir_bytes")
+pub fn an_choir_bytes() -> u32 { std.mem.size_of<Choir>().to_u32() }
+
+@export("an_choir_init")
+pub fn an_choir_init(mut c: Choir, rate: f32) { setup(mut c, rate) }
+
+@export("an_choir")
+pub fn an_choir(mut c: Choir, voices: u32, mut left: [f32], mut right: [f32]) { sing(mut c, voices, mut left, mut right) }
