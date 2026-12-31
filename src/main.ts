@@ -62,8 +62,9 @@ function showStats(now: number): void {
   speed.since = now;
   if (renderer && !paused) {
     find("fps").textContent = `${Math.round(fps)} fps`;
-    // Two slow seconds in a row: draw fewer pixels rather than fewer frames.
-    speed.slow = fps < 45 && document.visibilityState === "visible" ? speed.slow + 1 : 0;
+    // Two slow seconds in a row: draw fewer pixels rather than fewer frames. A handful of frames means the
+    // browser is holding back a page nobody can see, not that the graphics card is slow.
+    speed.slow = fps > 8 && fps < 45 ? speed.slow + 1 : 0;
     if (speed.slow >= 2 && speed.scale > 0.45) {
       speed.scale *= 0.8;
       speed.slow = 0;

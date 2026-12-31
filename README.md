@@ -1,5 +1,7 @@
 # Bloodstream
 
+**[Play it](https://blood-audio-visual.stef.workers.dev)** (needs a browser with WebGPU)
+
 A flight through a blood vessel, driven by sound. [Blood](https://github.com/anomalyco/blood), compiled to
 WebAssembly, analyses the audio on the audio thread. WebGPU draws the result: the folds in the wall are the
 spectrum, and every onset sends a wave of light through the cells.
@@ -100,7 +102,7 @@ still works and uses `postMessage`.
 npm install
 npm run dev          # then open the address it prints
 npm test
-npm run deploy       # Cloudflare; set CLOUDFLARE_ACCOUNT_ID to choose the account
+npm run deploy       # Cloudflare; check `npx wrangler whoami` first, and set CLOUDFLARE_ACCOUNT_ID if you have several
 ```
 
 Keys: **B** switches between Blood and JS, **H** hides everything for a clean recording, **Space** pauses.
