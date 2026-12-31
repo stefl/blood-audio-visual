@@ -1,0 +1,47 @@
+/// Step 0: plain exports over buffers that JavaScript owns the addresses of.
+namespace step0
+
+/// Writes a one-pole smoothed copy of `input` into `state[1..]`, keeps the filter memory in
+/// `state[0]`, and returns the RMS.
+fn smooth(input: [f32], mut state: [f32]) -> f32 {
+    let y = state[0]
+    let sum: f32 = 0.0
+    for i in 0..input.len() {
+        y += (input[i] - y) * 0.25
+        state[i + 1] = y
+        sum += input[i] * input[i]
+    }
+    state[0] = y
+    std.f32.sqrt(sum / input.len().to_f32())
+}
+
+/// The same work, but it makes a heap `Vec` every call. The control for the allocation question.
+fn smooth_allocating(input: [f32], mut state: [f32]) -> f32 {
+    let copy: Vec<f32> = input.to_vec()
+    copy[0] = copy[0] * 2.0
+    smooth(copy.view_of(), mut state)
+}
+
+@budget(max_heap_allocs: 0)
+fn guarded(input: [f32], mut state: [f32]) -> f32 { smooth(input, mut state) }
+
+@budget(max_heap_allocs: 0)
+fn guarded_allocating(input: [f32], mut state: [f32]) -> f32 { smooth_allocating(input, mut state) }
+
+@export("s0_process")
+pub fn process(input: [f32], mut state: [f32]) -> f32 { smooth(input, mut state) }
+
+@export("s0_process_allocating")
+pub fn process_allocating(input: [f32], mut state: [f32]) -> f32 { smooth_allocating(input, mut state) }
+
+@export("s0_guarded")
+pub fn process_guarded(input: [f32], mut state: [f32]) -> f32 { guarded(input, mut state) }
+
+@export("s0_guarded_allocating")
+pub fn process_guarded_allocating(input: [f32], mut state: [f32]) -> f32 { guarded_allocating(input, mut state) }
+
+/// Keeps every export in the module: a cdylib only contains what its root calls.
+@export("s0_root")
+pub fn root(input: [f32], mut state: [f32]) -> f32 {
+    process(input, mut state) + process_allocating(input, mut state) + process_guarded(input, mut state) + process_guarded_allocating(input, mut state)
+}

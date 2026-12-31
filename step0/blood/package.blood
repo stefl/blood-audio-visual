@@ -1,0 +1,9 @@
+/// Step 0: the smallest module that answers "can Blood live in an AudioWorklet?".
+Package {
+    name: "step0"
+    src: "."
+    entry: "step0.root"
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["s0_*"] }
+}

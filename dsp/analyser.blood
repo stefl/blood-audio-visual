@@ -1,0 +1,277 @@
+/// Streaming audio analyser: ring buffer, windowed 2048-point FFT, log-spaced bands, RMS and
+/// spectral-flux onsets.
+///
+/// All memory lives in one `State` that JavaScript allocates once with `blood_alloc`. `init` fills
+/// its tables and `process` only reads and writes it, so nothing here touches the heap.
+/// `src/js-analyser.ts` is the same algorithm, line for line where the languages allow.
+namespace analyser
+
+const N: u64 = 2048
+/// The real input is packed into a complex FFT of half the size.
+const H: u64 = 1024
+const HOP: u64 = 512
+const BANDS: u64 = 32
+/// Flux values the onset threshold averages over, about half a second.
+const HISTORY: u64 = 48
+/// Hops to stay quiet after an onset, about 100 ms.
+const REFRACTORY: u64 = 9
+
+/// `out` comes first so JavaScript reads the results at the address of the state itself:
+/// 0..32 bands (0 to 1), 32 RMS, 33 flux, 34 threshold, 35 strength of the last onset,
+/// 36 onset count, 37 frame count.
+@repr(C)
+pub struct State {
+    pub out: [f32; 40]
+    pub ring: [f32; 2048]
+    pub window: [f32; 2048]
+    pub re: [f32; 1024]
+    pub im: [f32; 1024]
+    /// Twiddles of the stage with half-size `h` start at `h`.
+    pub tw_re: [f32; 1024]
+    pub tw_im: [f32; 1024]
+    /// Twiddles that split the packed FFT into the real spectrum.
+    pub sp_re: [f32; 1024]
+    pub sp_im: [f32; 1024]
+    pub power: [f32; 1024]
+    /// Square root of the magnitude, this hop and the one before.
+    pub level: [f32; 1024]
+    pub weight: [f32; 1200]
+    pub gain_db: [f32; 32]
+    pub flux: [f32; 48]
+    pub swap_to: [u32; 1024]
+    pub band_bin: [u32; 32]
+    pub band_at: [u32; 33]
+    pub pos: u32
+    pub fill: u32
+    pub flux_at: u32
+    pub quiet: u32
+    pub sum_sq: f32
+    pub flux_1: f32
+    pub flux_2: f32
+    pub pad: u32
+}
+
+/// Bytes JavaScript must allocate for `State`, aligned to 16.
+fn state_bytes() -> u32 { std.mem.size_of<State>().to_u32() }
+
+/// Fills the tables for `rate` Hz. The state must be zeroed first.
+fn setup(mut s: State, rate: f32) {
+    let tau = std.f64.PI * 2.0
+    for i in 0..N {
+        s.window[i] = (0.5 - 0.5 * std.f64.cos(tau * i.to_f64() / N.to_f64())).to_f32()
+    }
+    let j: u64 = 0
+    for i in 0..H {
+        s.swap_to[i] = j.to_u32()
+        let bit = H >> 1
+        while (j & bit) != 0 {
+            j = j ^ bit
+            bit = bit >> 1
+        }
+        j = j | bit
+    }
+    let half: u64 = 1
+    while half < H {
+        for k in 0..half {
+            let a = std.f64.PI * k.to_f64() / half.to_f64()
+            s.tw_re[half + k] = std.f64.cos(a).to_f32()
+            s.tw_im[half + k] = (-std.f64.sin(a)).to_f32()
+        }
+        half = half << 1
+    }
+    for k in 0..H {
+        let a = tau * k.to_f64() / N.to_f64()
+        s.sp_re[k] = std.f64.cos(a).to_f32()
+        s.sp_im[k] = (-std.f64.sin(a)).to_f32()
+    }
+    setup_bands(mut s, rate.to_f64())
+}
+
+/// 32 bands, equal in octaves, from 40 Hz to 16 kHz. Bin `k` covers `k - 0.5 .. k + 0.5`, and each
+/// weight is the part of that bin inside the band, so the lowest bands can be narrower than a bin.
+fn setup_bands(mut s: State, rate: f64) {
+    let lo = 40.0
+    let top = std.f64.min(16000.0, rate * 0.45)
+    let step = std.f64.ln(top / lo) / BANDS.to_f64()
+    let at: u64 = 0
+    for b in 0..BANDS {
+        let from = lo * std.f64.exp(step * b.to_f64()) * N.to_f64() / rate
+        let to = lo * std.f64.exp(step * (b.to_f64() + 1.0)) * N.to_f64() / rate
+        let k = std.f64.floor(from + 0.5).to_u64()
+        s.band_bin[b] = k.to_u32()
+        s.band_at[b] = at.to_u32()
+        while k < H && k.to_f64() - 0.5 < to {
+            let a = std.f64.max(from, k.to_f64() - 0.5)
+            let z = std.f64.min(to, k.to_f64() + 0.5)
+            s.weight[at] = (z - a).to_f32()
+            at += 1
+            k += 1
+        }
+        // Music falls off towards the treble. Lift each octave by 1.5 dB so every band gets to move.
+        s.gain_db[b] = (1.5 * std.f64.log2(to / from) * b.to_f64()).to_f32()
+    }
+    s.band_at[BANDS] = at.to_u32()
+}
+
+/// Complex FFT of size `H` over `re` and `im`, already in bit-reversed order.
+fn fft(mut s: State) {
+    let i: u64 = 0
+    // The first two stages have trivial twiddles, so they share one pass.
+    while i < H {
+        let ar = s.re[i] + s.re[i + 1]
+        let ai = s.im[i] + s.im[i + 1]
+        let br = s.re[i] - s.re[i + 1]
+        let bi = s.im[i] - s.im[i + 1]
+        let cr = s.re[i + 2] + s.re[i + 3]
+        let ci = s.im[i + 2] + s.im[i + 3]
+        let dr = s.re[i + 2] - s.re[i + 3]
+        let di = s.im[i + 2] - s.im[i + 3]
+        s.re[i] = ar + cr
+        s.im[i] = ai + ci
+        s.re[i + 1] = br + di
+        s.im[i + 1] = bi - dr
+        s.re[i + 2] = ar - cr
+        s.im[i + 2] = ai - ci
+        s.re[i + 3] = br - di
+        s.im[i + 3] = bi + dr
+        i += 4
+    }
+    let half: u64 = 4
+    while half < H {
+        let base: u64 = 0
+        while base < H {
+            let k: u64 = 0
+            while k < half {
+                let a = base + k
+                let b = a + half
+                let wr = std.simd.f32x4.load_slice(s.tw_re, half + k)
+                let wi = std.simd.f32x4.load_slice(s.tw_im, half + k)
+                let ar = std.simd.f32x4.load_slice(s.re, a)
+                let ai = std.simd.f32x4.load_slice(s.im, a)
+                let br = std.simd.f32x4.load_slice(s.re, b)
+                let bi = std.simd.f32x4.load_slice(s.im, b)
+                let tr = wr * br - wi * bi
+                let ti = wr * bi + wi * br
+                std.simd.f32x4.store_slice(ar + tr, mut s.re, a)
+                std.simd.f32x4.store_slice(ai + ti, mut s.im, a)
+                std.simd.f32x4.store_slice(ar - tr, mut s.re, b)
+                std.simd.f32x4.store_slice(ai - ti, mut s.im, b)
+                k += 4
+            }
+            base += half << 1
+        }
+        half = half << 1
+    }
+}
+
+/// One analysis frame: runs every `HOP` samples.
+fn frame(mut s: State) {
+    // Window the last N samples, oldest first, packing even samples as real and odd as imaginary.
+    let start = s.pos.to_u64()
+    for i in 0..H {
+        let to = s.swap_to[i].to_u64()
+        let a = i * 2
+        s.re[to] = s.ring[(start + a) & (N - 1)] * s.window[a]
+        s.im[to] = s.ring[(start + a + 1) & (N - 1)] * s.window[a + 1]
+    }
+    fft(mut s)
+
+    // Split into the real spectrum. A full-scale sine has power 1.
+    let scale: f32 = 2.0 / N.to_f32()
+    let norm = scale * scale
+    let dc = s.re[0] + s.im[0]
+    s.power[0] = dc * dc * norm
+    for k in 1..H {
+        let m = H - k
+        let er = s.re[k] + s.re[m]
+        let ei = s.im[k] - s.im[m]
+        let or = s.im[k] + s.im[m]
+        let oi = s.re[m] - s.re[k]
+        let xr = er + s.sp_re[k] * or - s.sp_im[k] * oi
+        let xi = ei + s.sp_re[k] * oi + s.sp_im[k] * or
+        s.power[k] = (xr * xr + xi * xi) * norm
+    }
+
+    // Flux: how much every bin rose since the last hop. The fourth root of the power keeps one loud
+    // bin from drowning out the rest.
+    let flux: f32 = 0.0
+    for k in 0..H {
+        let v = std.f32.sqrt(std.f32.sqrt(s.power[k]))
+        let d = v - s.level[k]
+        s.level[k] = v
+        if d > 0.0 { flux += d }
+    }
+    flux = flux / H.to_f32()
+
+    for b in 0..BANDS {
+        let sum: f32 = 0.0
+        let k = s.band_bin[b].to_u64()
+        for w in s.band_at[b].to_u64()..s.band_at[b + 1].to_u64() {
+            sum += s.power[k] * s.weight[w]
+            k += 1
+        }
+        let db = 10.0 * std.f32.log10(sum + 0.0000000001) + s.gain_db[b]
+        s.out[b] = std.f32.min(1.0, std.f32.max(0.0, (db + 66.0) / 60.0))
+    }
+
+    onset(mut s, flux)
+    s.out[32] = std.f32.sqrt(s.sum_sq / HOP.to_f32())
+    s.sum_sq = 0.0
+    s.out[37] += 1.0
+}
+
+/// Reports an onset one hop late, when the flux before this one was a peak above the threshold.
+fn onset(mut s: State, flux: f32) {
+    let mean: f32 = 0.0
+    for i in 0..HISTORY { mean += s.flux[i] }
+    mean = mean / HISTORY.to_f32()
+    let threshold = mean * 1.6 + 0.004
+    let peak = s.flux_1
+    if s.quiet > 0 { s.quiet -= 1 }
+    if s.quiet == 0 && peak > threshold && peak >= s.flux_2 && peak > flux {
+        s.out[35] = std.f32.min(1.0, (peak - threshold) / threshold)
+        s.out[36] += 1.0
+        s.quiet = REFRACTORY.to_u32()
+    }
+    s.flux_2 = peak
+    s.flux_1 = flux
+    s.flux[s.flux_at.to_u64()] = flux
+    s.flux_at = if s.flux_at.to_u64() + 1 == HISTORY { 0 } else { s.flux_at + 1 }
+    s.out[33] = flux
+    s.out[34] = threshold
+}
+
+/// Takes one block of any length. Returns how many analysis frames it completed.
+fn run(left: [f32], right: [f32], mut s: State) -> u32 {
+    let frames: u32 = 0
+    for i in 0..left.len() {
+        let x = (left[i] + right[i]) * 0.5
+        s.ring[s.pos.to_u64()] = x
+        s.pos = (s.pos + 1) & 2047
+        s.sum_sq += x * x
+        s.fill += 1
+        if s.fill == 512 {
+            s.fill = 0
+            frame(mut s)
+            frames += 1
+        }
+    }
+    frames
+}
+
+@export("an_state_bytes")
+pub fn an_state_bytes() -> u32 { state_bytes() }
+
+@export("an_init")
+pub fn an_init(mut s: State, rate: f32) { setup(mut s, rate) }
+
+@export("an_process")
+pub fn an_process(left: [f32], right: [f32], mut s: State) -> u32 { run(left, right, mut s) }
+
+/// Keeps every export in the module: a cdylib only contains what its root calls.
+@export("an_root")
+pub fn root(mut s: State) -> u32 {
+    let silence: [f32; 1] = [0.0]
+    an_init(mut s, 48000.0)
+    an_process(silence, silence, mut s) + an_state_bytes()
+}

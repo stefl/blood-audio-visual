@@ -1,0 +1,7 @@
+/// Renders the bundled track, "Lub Dub", with Blood's own synthesiser package.
+Package {
+    name: "lub-dub"
+    src: "."
+    entry: "track.main"
+    deps: [Dep { name: "audio", source: .Blood, caps: [] }]
+}

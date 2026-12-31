@@ -1,0 +1,58 @@
+/// "Lub Dub": 32 bars at 124 BPM in D minor, mastered as a seamless loop. Written for this demo.
+namespace track
+
+fn compose() -> audio.Buffer {
+    let groove = audio.Groove.straight(124.0).with_humanize_ms(3.0).with_seed(7)
+    let grid = groove.grid
+    let sc = audio.Score.new(groove, audio.Key.d_minor(), grid.bars_ns(34))
+    sc.sidechain_pump_db(-7.0)
+    sc.master_target(-12.0, -1.0)
+    sc.space(2.6, 18.0, 0.45, 0.8)
+
+    let kit = audio.Rack.braun_kit().punch(0.95).tight(0.7).warm(0.6)
+    let hats = audio.Rack.braun_kit().bright(0.8).tight(0.85)
+    let sub = audio.Rack.warm_analog_sub().grit(0.45).bright(0.4)
+    let glass = audio.Rack.glass_fm_pluck().bright(0.7).room(0.6)
+
+    // A heartbeat opens the track, then settles into four on the floor.
+    sc.drums(kit, .Kick, 1, 4, "x..x....x..x....", "9..6....9..6....")
+    sc.drums(kit, .Kick, 5, 16, "x...x...x...x...", "9...8...9...8...")
+    sc.drums(kit, .Kick, 17, 20, "x..x............", "8..5............")
+    sc.drums(kit, .Kick, 21, 32, "x...x...x...x..x", "9...8...9...8..5")
+    sc.drums(hats, .ClosedHat, 3, 16, "..x...x...x...xx", "..6...7...6...74")
+    sc.drums(hats, .ClosedHat, 21, 32, "x.xxx.x.x.xxx.xx", "4.734.7.4.734.74")
+    sc.drums(hats, .OpenHat, 9, 16, "..............x.", "..............6.")
+    sc.drums(hats, .OpenHat, 21, 32, "..x...x...x...x.", "..5...5...5...6.")
+    sc.drums(kit, .Clap, 5, 16, "....x.......x...", "....7.......8...")
+    sc.drums(kit, .Clap, 21, 32, "....x.......x...", "....8.......9...")
+    sc.drums(kit, .Rim, 9, 16, "...x......x..x..", "...5......4..5..")
+
+    // Bass: i, VI, III, VII, four bars each way round.
+    let roots: Vec<str> = ["1.1..1.1.1..1.1.", "6.6..6.6.6..6.6.", "3.3..3.3.3..3.3.", "7.7..7.7.7..7.7."]
+    let arps: Vec<str> = ["1.3.5.8.5.3.5.8.", "1.3.6.8.6.3.6.8.", "3.5.7.8.7.5.7.8.", "2.4.7.9.7.4.7.9."]
+    for bar: u32 in 1..33 {
+        let c = ((bar - 1) % 4).to_u64()
+        let quiet = bar >= 17 && bar <= 20
+        if bar >= 5 && !quiet { sc.bass(sub, bar, bar, roots[c], "9.6..8.5.7..8.6.", 1, 12.0) }
+        if bar >= 3 { sc.pluck(glass, bar, bar, arps[c], if quiet { "7.4.6.3.5.4.6.3." } else { "8.4.6.5.7.4.6.5." }, 4) }
+        if bar % 4 == 1 {
+            sc.glass_chord_ns(glass, grid.bars_ns(bar - 1), audio.Chord.open_studio(audio.Key.d_minor(), 1, 3), 0.42, 500.0, 5.0, 9.0, 30.0)
+        }
+        // A high answer over the last section.
+        if bar >= 25 { sc.pluck(glass, bar, bar, if bar % 2 == 1 { "....5..3....1..." } else { "....5..7....8..." }, "....8..7....8...", 5) }
+    }
+    sc.boom(audio.BoomSpec { at_ns: 0, midi: 26.0, decay_ms: 1600.0 })
+    sc.boom(audio.BoomSpec { at_ns: grid.bars_ns(16), midi: 26.0, decay_ms: 2200.0 })
+    sc.boom(audio.BoomSpec { at_ns: grid.bars_ns(20), midi: 26.0, decay_ms: 1600.0 })
+    sc.swell(audio.SwellCue { end_ns: grid.bars_ns(4), len_ns: grid.bars_ns(1), gain_db: -9.0 })
+    sc.swell(audio.SwellCue { end_ns: grid.bars_ns(20), len_ns: grid.bars_ns(1), gain_db: -5.0 })
+    sc.bounce_loop(audio.KitBank.empty(), audio.LoopSpec.bars(grid, 32, 2))
+}
+
+pub fn main() fails { std.sys.IoError, audio.Error } {
+    provide { std.sys.Host } {
+        let mix = compose()
+        let args = std.os.args()
+        std.sys.Fs.write(if args.len() > 0 { args[0] } else { "lub-dub.wav" }, audio.encode_wav_i16(mix)?)?
+    }
+}

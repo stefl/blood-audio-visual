@@ -1,0 +1,9 @@
+/// The audio analyser behind the page. No dependencies, no capabilities, no host imports.
+Package {
+    name: "bloodstream-dsp"
+    src: "."
+    entry: "analyser.root"
+    caps: []
+    test_caps: []
+    ffi: Ffi { symbols: ["an_*"] }
+}
