@@ -1,7 +1,7 @@
 import { BANDS, FLUX, OUT_LENGTH, THRESHOLD } from "./analyser.ts";
 import { AudioEngine, loadAssets } from "./audio.ts";
 import { VOICES } from "./choir.ts";
-import { findLimit, type Limit } from "./limit.ts";
+import { compare, findLimit, type Limit } from "./limit.ts";
 import { Motion, restingHeart } from "./motion.ts";
 import type { EngineName } from "./protocol.ts";
 import { NoWebGpu, Renderer } from "./renderer.ts";
@@ -257,15 +257,6 @@ function showLimits(limits: Partial<Record<EngineName, Limit>>): void {
     row.querySelector(".value")!.textContent = limit ? `${count(limit.voices)}${limit.capped ? "+" : ""}` : "–";
     row.querySelector("i")!.style.width = `${((limit?.voices ?? 0) / most) * 100}%`;
   }
-}
-
-function compare({ blood, js }: Record<EngineName, Limit>): string {
-  if (blood.capped && js.capped) return "Neither broke up. This device is too fast for the test.";
-  const ratio = blood.voices / Math.max(js.voices, 1);
-  const least = blood.capped || js.capped ? "at least " : "";
-  // One step of the search is about 5%, so anything closer than twice that is a draw.
-  if (ratio < 1.1 && ratio > 1 / 1.1) return "A draw: both managed about the same.";
-  return ratio > 1 ? `Blood managed ${least}${ratio.toFixed(1)} times as many.` : `JS managed ${least}${(1 / ratio).toFixed(1)} times as many.`;
 }
 
 /** A person's own choice ends the search and stays. */

@@ -64,19 +64,23 @@ Analysing one track is too easy to tell the two apart by ear. **Push it** adds a
 synth voices in D minor, each a sawtooth through its own moving filter, all computed on the audio thread by the engine you picked.
 **Find the limit** adds voices to each engine until the sound breaks up.
 
-**Blood played about 4 to 5 times as many voices before the sound broke up.** Four runs in Chromium 159, on the same shared Xeon:
+**Blood played about 3.5 to 5 times as many voices before the sound broke up.** All in Chromium 159:
 
-| Run | Blood | JavaScript | Ratio |
+| Machine | Blood | JavaScript | Ratio |
 |---|---:|---:|---:|
-| 1 | 35,568 | 6,528 | 5.4 |
-| 2 | 29,216 | 7,392 | 4.0 |
-| 3 | 28,880 | 7,104 | 4.1 |
-| 4 | 30,976 | 6,896 | 4.5 |
+| Apple M3 Max, picture at 60 fps | 41,376 | 12,000 | 3.4 |
+| | 44,736 | 11,952 | 3.7 |
+| | 45,920 | 11,840 | 3.9 |
+| Shared Xeon at 2.3 GHz, no picture | 35,568 | 6,528 | 5.4 |
+| | 29,216 | 7,392 | 4.0 |
+| | 28,880 | 7,104 | 4.1 |
+| | 30,976 | 6,896 | 4.5 |
 
-*`npm run limit`. No picture drawn. The last clean count, found to within about 5%.*
+*`npm run limit` on the Xeon, and the live page in a headless window on the Mac. The last clean count, found to within about 5%.
+Three earlier runs on the Mac are left out: the whole browser was about 6 times slower than usual, and neither engine passed 200 voices.*
 
-- **Most of that is SIMD.** Thousands of identical voices suit it perfectly, and JavaScript has no SIMD. The same Blood code
-  without it was about 1.6 times as fast as the JavaScript, against 4.8 times with it (Node, off the audio thread).
+- **Most of that is probably SIMD.** Thousands of identical voices suit it perfectly, and JavaScript has no SIMD. The same Blood code
+  without it was about 1.6 times as fast as the JavaScript, against 4.8 times with it (Node on the Xeon, off the audio thread).
 - **Both versions were tuned.** The obvious JavaScript, one voice at a time, was 2.6 times slower than what is here. It computes four
   voices together, written out by hand, because eight was slower again. Blood computes sixteen, which was the fastest of 4, 8 and 16.
 - **"Breaks up" means** the audio thread needed more time than the sound lasts, its clock fell behind, or the browser counted an

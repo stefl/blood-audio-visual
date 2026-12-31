@@ -1,3 +1,5 @@
+import type { EngineName } from "./protocol.ts";
+
 /** How one engine coped with a number of voices. */
 export interface Strain {
   /** Time spent processing, as a share of the time the sound lasts. */
@@ -40,4 +42,16 @@ export async function findLimit(strain: (voices: number) => Promise<Strain>, mos
     if (voices <= clean || voices >= broken) break;
   }
   return { voices: clean, capped: false };
+}
+
+/** What the result means, in words. */
+export function compare({ blood, js }: Record<EngineName, Limit>): string {
+  // Any device this page runs on can play far more than this, unless it is busy with something else.
+  if (Math.min(blood.voices, js.voices) < 256) return "No clean reading: this device is too busy right now. Try again in a minute.";
+  if (blood.capped && js.capped) return "Neither broke up. This device is too fast for the test.";
+  const ratio = blood.voices / js.voices;
+  const least = blood.capped || js.capped ? "at least " : "";
+  // One step of the search is about 5%, so anything closer than twice that is a draw.
+  if (ratio < 1.1 && ratio > 1 / 1.1) return "A draw: both managed about the same.";
+  return ratio > 1 ? `Blood managed ${least}${ratio.toFixed(1)} times as many.` : `JS managed ${least}${(1 / ratio).toFixed(1)} times as many.`;
 }

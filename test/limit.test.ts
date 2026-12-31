@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { findLimit } from "../src/limit.ts";
+import { compare, findLimit } from "../src/limit.ts";
 
 const MOST = 262144;
 
@@ -24,4 +24,13 @@ test("forgives one break that comes far too early, but not two", async () => {
   assert.ok((await findLimit(early, MOST)).voices > 45000);
   glitches = 2;
   assert.ok((await findLimit(early, MOST)).voices < 5000);
+});
+
+test("puts the result in words, and does not judge a busy device", () => {
+  const say = (blood: number, js: number, capped = false) => compare({ blood: { voices: blood, capped }, js: { voices: js, capped: false } });
+  assert.equal(say(44736, 11952), "Blood managed 3.7 times as many.");
+  assert.equal(say(10000, 20000), "JS managed 2.0 times as many.");
+  assert.equal(say(MOST, 60000, true), "Blood managed at least 4.4 times as many.");
+  assert.match(say(10000, 10400), /draw/);
+  for (const [blood, js] of [[0, 48], [176, 160], [0, 0], [20000, 0]] as const) assert.match(say(blood, js), /No clean reading/);
 });
