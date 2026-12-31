@@ -1,6 +1,7 @@
 import { OUT_LENGTH } from "./analyser.ts";
 import analyserUrl from "./analyser.wasm?url";
 import workletUrl from "./worklet.ts?worker&url";
+import type { Strain } from "./limit.ts";
 import type { AudioStats, BenchRequest, BenchResult, EngineName, FromWorklet, ToWorklet, WorkletOptions } from "./protocol.ts";
 
 /** Owns the audio graph: a source (the track or the microphone), the worklet, and the speakers. */
@@ -9,8 +10,9 @@ export class AudioEngine {
   readonly out = new Float32Array(OUT_LENGTH);
   readonly wasmBytes: number;
   readonly shared: boolean;
-  stats: AudioStats = { engine: "blood", blocks: 0, late: 0, missed: 0, busyMs: 0, blockLength: 128 };
+  stats: AudioStats = { engine: "blood", blocks: 0, late: 0, missed: 0, busyMs: 0, blockLength: 128, voices: 0, recent: { load: 0, missed: 0 } };
   engine: EngineName = "blood";
+  voices = 0;
   onFailure: ((message: string) => void) | undefined;
 
   readonly context: AudioContext;
@@ -22,6 +24,7 @@ export class AudioEngine {
   #stream: MediaStream | undefined;
   #sequence: Int32Array | undefined;
   #results: Float32Array | undefined;
+  #heard: ((stats: AudioStats) => void) | undefined;
 
   private constructor(context: AudioContext, assets: Assets, track: AudioBuffer) {
     this.context = context;
@@ -73,8 +76,28 @@ export class AudioEngine {
   }
 
   setEngine(engine: EngineName): void {
-    this.engine = engine;
-    this.#node.port.postMessage({ engine } satisfies ToWorklet);
+    this.#set(engine, this.voices);
+  }
+
+  /** Adds a choir of this many voices to the sound, played by the same engine as the analysis. */
+  setVoices(voices: number): void {
+    this.#set(this.engine, voices);
+  }
+
+  /** Plays this many voices for about a second and a half, and says how the audio thread coped. */
+  async strain(engine: EngineName, voices: number): Promise<Strain> {
+    this.#set(engine, voices);
+    // The first window has no window before it to compare with, so it only warms up.
+    if (!(await this.#nextStats())) return { load: Infinity, broke: true };
+    const underruns = this.#underruns();
+    let load = 0, missed = 0;
+    for (let i = 0; i < 2; i++) {
+      const stats = await this.#nextStats();
+      if (!stats) return { load: Infinity, broke: true };
+      load += stats.recent.load / 2;
+      missed += stats.recent.missed;
+    }
+    return { load, broke: load >= 1 || missed > 0 || this.#underruns() > underruns };
   }
 
   async setPaused(paused: boolean): Promise<void> {
@@ -108,9 +131,38 @@ export class AudioEngine {
     }
   }
 
+  #set(engine: EngineName, voices: number): void {
+    this.engine = engine;
+    this.voices = voices;
+    this.#node.port.postMessage({ engine, voices } satisfies ToWorklet);
+  }
+
+  /** The next report about the current settings, or nothing if the audio thread is too busy to send one. */
+  #nextStats(): Promise<AudioStats | undefined> {
+    return new Promise((resolve) => {
+      const done = (stats?: AudioStats) => {
+        clearTimeout(timer);
+        this.#heard = undefined;
+        resolve(stats);
+      };
+      const timer = setTimeout(done, 5000);
+      this.#heard = (stats) => {
+        if (stats.engine === this.engine && stats.voices === this.voices) done(stats);
+      };
+    });
+  }
+
+  /** Gaps in the sound that the browser itself counted. Not every browser does. */
+  #underruns(): number {
+    return (this.context as { playbackStats?: { underrunEvents?: number } }).playbackStats?.underrunEvents ?? 0;
+  }
+
   #receive(message: FromWorklet): void {
     if (message.type === "results") this.out.set(message.out);
-    else if (message.type === "stats") this.stats = message;
+    else if (message.type === "stats") {
+      this.stats = message;
+      this.#heard?.(message);
+    }
     else {
       this.engine = "js";
       this.onFailure?.(message.message);

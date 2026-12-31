@@ -6,7 +6,8 @@ export interface WorkletOptions {
   shared?: SharedArrayBuffer;
 }
 
-export type ToWorklet = { engine: EngineName };
+/** `voices` is the size of the choir, 0 for none. */
+export type ToWorklet = { engine: EngineName; voices: number };
 
 export type FromWorklet =
   | { type: "results"; out: Float32Array }
@@ -17,13 +18,16 @@ export type FromWorklet =
 export interface AudioStats {
   engine: EngineName;
   blocks: number;
-  /** Blocks that took longer to process than they last. */
+  /** Blocks that certainly took longer to process than they last, as far as a clock in whole milliseconds can tell. */
   late: number;
   /** Blocks' worth of time that passed without the audio clock moving. */
   missed: number;
   /** Total processing time. The clock is coarse, but its rounding evens out over thousands of blocks. */
   busyMs: number;
   blockLength: number;
+  voices: number;
+  /** The last half second alone, all with this engine and this many voices. */
+  recent: { load: number; missed: number };
 }
 
 /** Microseconds per block, except `analysis`. */

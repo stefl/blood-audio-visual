@@ -13,6 +13,7 @@
     "test": "node --test test/*.test.ts",
     "bench": "node scripts/bench.ts",
     "bench:browser": "node scripts/bench-browser.ts",
+    "limit": "node scripts/limit.ts",
     "deploy": "npm run build && wrangler deploy"
   },
   "devDependencies": {

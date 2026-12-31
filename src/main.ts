@@ -1,5 +1,7 @@
 import { BANDS, FLUX, OUT_LENGTH, THRESHOLD } from "./analyser.ts";
 import { AudioEngine, loadAssets } from "./audio.ts";
+import { VOICES } from "./choir.ts";
+import { findLimit, type Limit } from "./limit.ts";
 import { Motion, restingHeart } from "./motion.ts";
 import type { EngineName } from "./protocol.ts";
 import { NoWebGpu, Renderer } from "./renderer.ts";
@@ -19,6 +21,9 @@ const resting = new Float32Array(OUT_LENGTH);
 let audio: AudioEngine | undefined;
 let source: "track" | "mic" = "track";
 let paused = false;
+/** The timing in the corner, which would disturb a search for the limit. */
+let timing: Promise<void> = Promise.resolve();
+let search: AbortController | undefined;
 
 // ── Picture ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -40,6 +45,8 @@ try {
 
 const speed = { frames: 0, since: performance.now(), slow: 0, scale: 1, fpsBefore: 0, settled: false };
 let last = performance.now();
+let crowd = 0;
+const crowdFor = (voices: number) => (voices > 0 ? Math.max(0, Math.log2(voices / 64)) / Math.log2(VOICES / 64) : 0);
 function draw(now: number): void {
   const seconds = (now - last) / 1000;
   last = now;
@@ -48,6 +55,8 @@ function draw(now: number): void {
   const out = audio?.out ?? resting;
   if (!paused) {
     const frame = motion.step(out, seconds);
+    crowd += (crowdFor(audio?.voices ?? 0) - crowd) * Math.min(1, seconds * 2);
+    renderer?.setCrowd(crowd);
     renderer?.render(frame);
   }
   speed.frames++;
@@ -69,7 +78,8 @@ function showStats(now: number): void {
   }
   if (!audio) return;
   find("onsets").textContent = String(motion.onsets);
-  const { late, missed, blocks } = audio.stats;
+  const { late, missed, blocks, recent } = audio.stats;
+  find("load").textContent = `${Math.round(recent.load * 100)}%`;
   find("late").textContent = `${late + missed} of ${blocks.toLocaleString("en")}`;
 }
 
@@ -140,7 +150,7 @@ async function start(wanted: "track" | "mic"): Promise<void> {
     say("");
     // Give the start a few seconds to settle, then time both engines once.
     const engine = audio;
-    setTimeout(() => void showTiming(engine).catch(console.error), 3000);
+    timing = new Promise((done) => setTimeout(done, 3000)).then(() => showTiming(engine)).catch(console.error);
   } catch (error) {
     say(explain(error, wanted));
   } finally {
@@ -166,7 +176,7 @@ function explain(error: unknown, wanted: "track" | "mic"): string {
 
 function showEngine(name: EngineName): void {
   for (const id of ["blood", "js"] as const) find(id).setAttribute("aria-pressed", String(id === name));
-  for (const row of document.querySelectorAll<HTMLElement>("#timing tr")) row.classList.toggle("current", row.dataset.engine === name);
+  for (const row of document.querySelectorAll<HTMLElement>("#timing tr, #limits tr")) row.classList.toggle("current", row.dataset.engine === name);
 }
 function setEngine(name: EngineName): void {
   audio?.setEngine(name);
@@ -174,18 +184,123 @@ function setEngine(name: EngineName): void {
 }
 async function togglePause(): Promise<void> {
   if (!audio) return;
+  stopSearch();
   paused = !paused;
+  finder.disabled = paused;
   find("pause").textContent = paused ? "Resume" : "Pause";
   await audio.setPaused(paused);
 }
 const toggleBare = () => document.body.classList.toggle("bare");
 
+// ── Stress test ─────────────────────────────────────────────────────────────────────────────────
+
+const slider = find<HTMLInputElement>("voices");
+const finder = find<HTMLButtonElement>("find");
+const count = (voices: number) => voices.toLocaleString("en");
+
+/** Eight steps to the doubling, from 64 voices up. 0 is none. */
+const voicesAt = (step: number) => (step === 0 ? 0 : Math.round((64 * 2 ** ((step - 1) / 8)) / 16) * 16);
+function showVoices(voices: number): void {
+  find("count").textContent = voices === 0 ? "no extra voices" : `${count(voices)} voices`;
+  slider.value = String(voices === 0 ? 0 : Math.round(Math.log2(voices / 64) * 8) + 1);
+}
+
+/** Takes each engine up until the sound breaks up. Everything else on the page keeps running. */
+async function race(engine: AudioEngine): Promise<void> {
+  const before = { engine: engine.engine, voices: engine.voices };
+  const { signal } = (search = new AbortController());
+  finder.textContent = "Stop";
+  find("limits").hidden = false;
+  const verdict = find("verdict");
+  const limits: Partial<Record<EngineName, Limit>> = {};
+  showLimits(limits);
+  try {
+    verdict.textContent = "Getting ready…";
+    await timing;
+    for (const name of ["blood", "js"] as const) {
+      showEngine(name);
+      verdict.textContent = "Adding voices. It will crackle at the end.";
+      limits[name] = await findLimit(async (voices) => {
+        signal.throwIfAborted();
+        showVoices(voices);
+        const strain = await engine.strain(name, voices);
+        signal.throwIfAborted();
+        // Let the audio thread catch up before anything else is measured.
+        if (strain.broke) await engine.strain(name, 0);
+        return strain;
+      }, VOICES);
+      showLimits(limits);
+    }
+    verdict.textContent = compare(limits as Record<EngineName, Limit>);
+  } catch (error) {
+    if (!signal.aborted) {
+      verdict.textContent = "The test could not finish.";
+      console.error(error);
+    }
+  } finally {
+    if (!signal.aborted) {
+      search = undefined;
+      finder.textContent = "Find the limit";
+      engine.setVoices(before.voices);
+      setEngine(before.engine);
+      showVoices(before.voices);
+    }
+    // For `scripts/limit.ts`.
+    Object.assign(window, { stress: limits });
+  }
+}
+
+function showLimits(limits: Partial<Record<EngineName, Limit>>): void {
+  const most = Math.max(limits.blood?.voices ?? 0, limits.js?.voices ?? 0, 1);
+  for (const row of document.querySelectorAll<HTMLElement>("#limits tr")) {
+    const limit = limits[row.dataset.engine as EngineName];
+    row.querySelector(".value")!.textContent = limit ? `${count(limit.voices)}${limit.capped ? "+" : ""}` : "–";
+    row.querySelector("i")!.style.width = `${((limit?.voices ?? 0) / most) * 100}%`;
+  }
+}
+
+function compare({ blood, js }: Record<EngineName, Limit>): string {
+  if (blood.capped && js.capped) return "Neither broke up. This device is too fast for the test.";
+  const ratio = blood.voices / Math.max(js.voices, 1);
+  const least = blood.capped || js.capped ? "at least " : "";
+  // One step of the search is about 5%, so anything closer than twice that is a draw.
+  if (ratio < 1.1 && ratio > 1 / 1.1) return "A draw: both managed about the same.";
+  return ratio > 1 ? `Blood managed ${least}${ratio.toFixed(1)} times as many.` : `JS managed ${least}${(1 / ratio).toFixed(1)} times as many.`;
+}
+
+/** A person's own choice ends the search and stays. */
+function stopSearch(): void {
+  if (!search) return;
+  search.abort();
+  search = undefined;
+  finder.textContent = "Find the limit";
+  find("verdict").textContent = "Stopped.";
+}
+slider.oninput = () => {
+  stopSearch();
+  const voices = voicesAt(Number(slider.value));
+  audio?.setVoices(voices);
+  showVoices(voices);
+};
+finder.onclick = () => {
+  if (!audio) return;
+  if (search) {
+    stopSearch();
+    audio.setVoices(0);
+    showVoices(0);
+  } else if (!paused) void race(audio);
+};
+
 find("play").onclick = () => void start("track");
 find("mic").onclick = () => void start("mic");
 find("pause").onclick = () => void togglePause();
 find("hide").onclick = toggleBare;
-find("blood").onclick = () => setEngine("blood");
-find("js").onclick = () => setEngine("js");
+const pickEngine = (name: EngineName) => {
+  stopSearch();
+  setEngine(name);
+};
+find("blood").onclick = () => pickEngine("blood");
+find("js").onclick = () => pickEngine("js");
 find("source").onclick = () =>
   void choose(source === "mic" ? "track" : "mic").catch((error: unknown) => {
     find("source").textContent = explain(error, "mic").split(".")[0]!;
@@ -194,7 +309,7 @@ addEventListener("keydown", (event) => {
   if (!audio || event.metaKey || event.ctrlKey || event.altKey) return;
   const key = event.key.toLowerCase();
   if (key === "h") toggleBare();
-  else if (key === "b") setEngine(audio.engine === "blood" ? "js" : "blood");
+  else if (key === "b") pickEngine(audio.engine === "blood" ? "js" : "blood");
   else if (key === " " && !(event.target instanceof HTMLButtonElement)) void togglePause();
 });
 document.body.addEventListener("click", (event) => {

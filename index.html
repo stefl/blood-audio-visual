@@ -37,6 +37,7 @@
       <dl>
         <div><dt>Onsets</dt><dd id="onsets">0</dd></div>
         <div><dt>Late or missed blocks</dt><dd id="late">0</dd></div>
+        <div><dt>Audio thread in use</dt><dd id="load">–</dd></div>
         <div><dt>Picture</dt><dd id="fps">–</dd></div>
         <div><dt>Wasm</dt><dd id="size">–</dd></div>
       </dl>
@@ -47,9 +48,23 @@
           <tr data-engine="js"><th>JS</th><td class="bar"><i></i></td><td class="value">–</td></tr>
         </tbody>
       </table>
+      <table id="limits" hidden>
+        <caption>Voices before the sound breaks up</caption>
+        <tbody>
+          <tr data-engine="blood"><th>Blood</th><td class="bar"><i></i></td><td class="value">–</td></tr>
+          <tr data-engine="js"><th>JS</th><td class="bar"><i></i></td><td class="value">–</td></tr>
+        </tbody>
+      </table>
+      <p id="verdict" role="status"></p>
     </aside>
 
     <nav id="controls" aria-label="Controls">
+      <div id="push">
+        <label for="voices">Push it</label>
+        <input id="voices" type="range" min="0" max="97" value="0" />
+        <output id="count" for="voices">no extra voices</output>
+        <button id="find">Find the limit</button>
+      </div>
       <button id="pause">Pause</button>
       <button id="source">Microphone</button>
       <div class="switch" role="group" aria-label="Analysis engine">

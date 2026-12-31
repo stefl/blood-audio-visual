@@ -44,9 +44,12 @@ dt, caption, th { color: var(--soft); font-weight: 400; text-align: left; }
 dd { margin: 0; }
 table { width: 100%; border-collapse: collapse; border-top: 1px solid var(--line); }
 caption { padding: 0.55rem 0 0.2rem; border-top: 1px solid var(--line); }
-#timing { border: 0; }
+#timing, #limits { border: 0; }
+#limits { margin-top: 0.6rem; }
+#verdict { margin: 0.4rem 0 0; }
+#verdict:empty { display: none; }
 th { width: 3.2rem; padding: 0.1rem 0; }
-.value { text-align: right; width: 4.2rem; white-space: nowrap; }
+.value { text-align: right; width: 4.6rem; white-space: nowrap; }
 .bar i { display: block; height: 0.4rem; width: 0; background: var(--soft); }
 tr.current th, tr.current .value { color: var(--ink); font-weight: 700; }
 tr.current .bar i { background: var(--red); }
@@ -56,3 +59,10 @@ tr.current .bar i { background: var(--red); }
 .switch button { background: none; border-color: transparent; }
 .switch button[aria-pressed="true"] { background: var(--red); color: #fff; }
 #hide { margin-left: auto; }
+#push { flex-basis: 100%; display: flex; align-items: center; gap: 0.8rem; }
+#push label { font-weight: 600; white-space: nowrap; }
+#push label, #push output { text-shadow: 0 0 0.6rem #0c0204, 0 0 0.2rem #0c0204; }
+#push output { min-width: 8.5rem; font-variant-numeric: tabular-nums; }
+#push input { flex: 1; min-width: 6rem; max-width: 26rem; accent-color: var(--red); }
+#push input:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+@media (max-width: 40rem) { #push { flex-wrap: wrap; } }

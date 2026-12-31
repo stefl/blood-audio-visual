@@ -270,8 +270,9 @@ pub fn an_process(left: [f32], right: [f32], mut s: State) -> u32 { run(left, ri
 
 /// Keeps every export in the module: a cdylib only contains what its root calls.
 @export("an_root")
-pub fn root(mut s: State) -> u32 {
-    let silence: [f32; 1] = [0.0]
+pub fn root(mut s: State, mut c: choir.Choir, mut block: [f32], mut other: [f32]) -> u32 {
     an_init(mut s, 48000.0)
-    an_process(silence, silence, mut s) + an_state_bytes()
+    choir.an_choir_init(mut c, 48000.0)
+    choir.an_choir(mut c, 4, mut block, mut other)
+    an_process(block, other, mut s) + an_state_bytes() + choir.an_choir_bytes()
 }

@@ -43,7 +43,7 @@ While the page played the track in Chromium 159 for 60 seconds per engine:
 
 *`npm run bench:browser`. One run, both engines at once, with no picture drawn.*
 
-The Wasm module is **18,164 bytes, or 8,531 gzipped**.
+The Wasm module is **22,623 bytes, or 10,250 gzipped**. The analyser alone was 18,164; the rest is the stress test below.
 
 What to keep in mind:
 
@@ -57,6 +57,32 @@ What to keep in mind:
 - **Close the browser's developer tools before you trust the panel.** The debugger slows Wasm down and leaves JavaScript alone. With it on,
   Blood went from about 16 to 25 µs per analysis in Chromium 159, and JavaScript stayed at about 40.
 - **Your machine will differ.** The page times both engines on yours and shows it in the corner.
+
+## So give it a harder job
+
+Analysing one track is too easy to tell the two apart by ear. **Push it** adds a choir on top of the music: up to 262,144
+synth voices in D minor, each a sawtooth through its own moving filter, all computed on the audio thread by the engine you picked.
+**Find the limit** adds voices to each engine until the sound breaks up.
+
+**Blood played about 4 to 5 times as many voices before the sound broke up.** Four runs in Chromium 159, on the same shared Xeon:
+
+| Run | Blood | JavaScript | Ratio |
+|---|---:|---:|---:|
+| 1 | 35,568 | 6,528 | 5.4 |
+| 2 | 29,216 | 7,392 | 4.0 |
+| 3 | 28,880 | 7,104 | 4.1 |
+| 4 | 30,976 | 6,896 | 4.5 |
+
+*`npm run limit`. No picture drawn. The last clean count, found to within about 5%.*
+
+- **Most of that is SIMD.** Thousands of identical voices suit it perfectly, and JavaScript has no SIMD. The same Blood code
+  without it was about 1.6 times as fast as the JavaScript, against 4.8 times with it (Node, off the audio thread).
+- **Both versions were tuned.** The obvious JavaScript, one voice at a time, was 2.6 times slower than what is here. It computes four
+  voices together, written out by hand, because eight was slower again. Blood computes sixteen, which was the fastest of 4, 8 and 16.
+- **"Breaks up" means** the audio thread needed more time than the sound lasts, its clock fell behind, or the browser counted an
+  underrun. A break at under 85% load is tried once more, because other programs can cause one.
+- **It is still the same sound.** `npm test` checks that the two choirs never differ by more than 0.001, up to the full 262,144 voices.
+- **Developer tools must be closed here too,** or Blood's number comes out too low.
 
 ## Do the two agree?
 
@@ -75,7 +101,7 @@ a difference of 0.001, or if any onset lands in a different block.
 3. **It runs in `AudioWorkletGlobalScope` with no host imports.** The page compiles the module and passes it in `processorOptions`.
 4. **Zero allocation is real, but the type checker does not promise it.** A function that allocates looks the same to its caller and
    passes `blood check`. `@budget(max_heap_allocs: 0)` stops the program when an allocation happens, at run time. So
-   `test/no-alloc.test.ts` reads the finished module and follows every call `an_process` can make, and none reaches the
+   `test/no-alloc.test.ts` reads the finished module and follows every call the audio thread can make, and none reaches the
    allocator. A second test plays a minute of audio and checks that memory never grew.
 
 ## How it works
@@ -91,7 +117,8 @@ track or microphone ─► AudioWorklet ─► speakers
 ```
 
 - `dsp/analyser.blood` is the Blood engine and `src/js-analyser.ts` is the same algorithm in JavaScript.
-- `src/worklet.ts` passes audio through untouched and hands a copy to the chosen engine.
+- `dsp/choir.blood` and `src/js-choir.ts` are the stress test, and `src/limit.ts` is the search for the limit.
+- `src/worklet.ts` hands a copy of the audio to the chosen engine and passes it on, untouched unless you add voices.
 - `src/motion.ts` smooths the results. `src/scene.wgsl` and `src/post.wgsl` draw them.
 - `track/track.blood` is the music, "Lub Dub", rendered by Blood's own `audio` package. It was written for this page and is free to use (CC0).
 
@@ -110,6 +137,6 @@ npm run deploy       # Cloudflare; check `npx wrangler whoami` first, and set CL
 Keys: **B** switches between Blood and JS, **H** hides everything for a clean recording, **Space** pauses.
 
 The built `analyser.wasm` is in the repository, so you only need Blood to change the DSP: install 0.0.28, then `npm run wasm`.
-`scripts/build-track.sh` renders the music again. `scripts/bench-browser.ts` and `scripts/stills.ts` need Playwright.
+`scripts/build-track.sh` renders the music again. `scripts/bench-browser.ts`, `scripts/limit.ts` and `scripts/stills.ts` need Playwright.
 
 MIT licensed. The typeface is Archivo, under the SIL Open Font License.

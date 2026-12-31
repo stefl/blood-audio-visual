@@ -9,6 +9,8 @@ const HDR: GPUTextureFormat = "rgba16float";
 const DEPTH: GPUTextureFormat = "depth24plus";
 const SAMPLES = 4;
 const CELLS = 1500;
+/** Extra cells for the largest choir. */
+const CROWD = 2500;
 const WALL = { rings: 200, sides: 257 };
 const CELL = { rings: 15, sides: 25 };
 const BLOOM_LEVELS = 5;
@@ -66,6 +68,7 @@ export class Renderer {
   #postLayout: GPUBindGroupLayout;
   #targets: Targets | undefined;
   #scale = 1;
+  #crowd = 0;
 
   private constructor(canvas: HTMLCanvasElement, device: GPUDevice, context: GPUCanvasContext, format: GPUTextureFormat) {
     this.#canvas = canvas;
@@ -146,6 +149,11 @@ export class Renderer {
     this.#scale = scale;
   }
 
+  /** How full the vessel is: 0 as usual, 1 packed. */
+  setCrowd(crowd: number): void {
+    this.#crowd = crowd;
+  }
+
   render(frame: Frame): void {
     const { width, height } = this.#resize();
     const targets = this.#targets!;
@@ -167,7 +175,7 @@ export class Renderer {
       depthStencilAttachment: { view: targets.depth, depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "discard" },
     });
     scene.setBindGroup(0, this.#sceneGroup);
-    for (const [part, instances] of [[this.#cell, CELLS], [this.#wall, 1]] as const) {
+    for (const [part, instances] of [[this.#cell, CELLS + Math.round(CROWD * this.#crowd)], [this.#wall, 1]] as const) {
       scene.setPipeline(part.pipeline);
       scene.setIndexBuffer(part.index, "uint32");
       scene.drawIndexed(part.count, instances);
