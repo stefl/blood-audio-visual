@@ -6,7 +6,8 @@ import wabtInit from "wabt";
 // Blood does not track allocation in its types: a function that allocates looks the same to a caller and
 // passes `blood check`. So this reads the built module instead and follows every call `an_process` can make.
 const wabt = await wabtInit();
-const bytes = readFileSync(new URL("../src/analyser.wasm", import.meta.url));
+// A copy, because wabt reads the whole memory behind a Node buffer, which can be larger than the file.
+const bytes = new Uint8Array(readFileSync(new URL("../src/analyser.wasm", import.meta.url)));
 const text = wabt.readWasm(bytes, { readDebugNames: false }).toText({ foldExprs: false, inlineExport: false });
 
 const bodies = new Map<number, string>();

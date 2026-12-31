@@ -12,7 +12,7 @@ so everything here is pinned to **Blood 0.0.28** (`#de7e0ab5`).
 ## Is Blood faster than JavaScript here?
 
 Yes, about 3 times. It also does not matter for this page: **neither version missed a block**, and both use a tiny
-part of the time available. A 128-sample block at 48 kHz lasts 2,667 µs. The slowest block of either took about 320 µs.
+part of the time available. A 128-sample block at 48 kHz lasts 2,667 µs. In the run below, the slowest block of either took about 320 µs.
 
 60 seconds of audio in 128-sample blocks, on an Intel Xeon at 2.3 GHz, in a shared cloud machine:
 
@@ -24,6 +24,10 @@ part of the time available. A 128-sample block at 48 kHz lasts 2,667 µs. The sl
 | One full analysis (every fourth block) | 15 | 49 |
 
 *Node 22.24, `npm run bench`. The middle of 5 runs, field by field.*
+
+On an Apple M3 Max (Node 26.12) the ratio is the same: 7.3 µs per analysis for Blood and 23 µs for JavaScript, with a p99 of
+7.6 and 27 µs. Those are two of three runs, which agreed closely. The first was about 6 times slower for both engines, and its slowest
+blocks (7 ms for Blood, 12 ms for JavaScript) went past the budget. Other work was running on that Mac.
 
 While the page played the track in Chromium 159 for 60 seconds per engine:
 
@@ -48,7 +52,7 @@ What to keep in mind:
 - **The JavaScript times jump around.** The same code took 48 to 85 µs per analysis from one start of Node to the next.
 - **The last row is an estimate.** The audio thread has no `performance.now()`, only `Date.now()` in whole milliseconds. Its rounding
   evens out over 20,000 blocks, so the mean is usable, but single blocks can't be timed there.
-- **These numbers are from one machine.** The page times both engines on yours and shows it in the corner.
+- **Your machine will differ.** The page times both engines on yours and shows it in the corner.
 
 ## Do the two agree?
 
