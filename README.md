@@ -68,7 +68,7 @@ Not for speed: they are level. Both compile through LLVM, so that is what you wo
 
 **What Blood says about itself,** which this demo did not test:
 
-- [Memory safety](https://github.com/anomalyco/blood#readme) with no garbage collector and no lifetime parameters to write. It also says that its checker has known gaps and still accepts some unsafe programs.
+- [Memory safety](https://github.com/anomalyco/blood#readme) with no garbage collector and no lifetime parameters to write. Its [security page](https://github.com/anomalyco/blood/blob/HEAD/.github/SECURITY.md#what-blood-does-and-doesnt-protect) says the checker has known gaps and still accepts some unsafe programs.
 - Very fast checks after a small change.
 - WebAssembly 25% to 27% smaller than Rust's after compression, in [its own benchmark](https://github.com/anomalyco/blood/blob/HEAD/bench/wasm/README.md#size).
 
@@ -195,7 +195,7 @@ The same work timed off the audio thread, in Node. Nanoseconds for one voice to 
 
 ## The track analysis in detail
 
-The visual follows the music because Blood also analyses it on the audio thread. That was the first version of this demo, and it was too easy to tell Blood and JavaScript apart by ear.
+The visual follows the music because Blood also analyses it on the audio thread. That was the first version of this demo, and the job is so light that you can't hear any difference between Blood and JavaScript.
 
 **Is Blood faster than JavaScript at it?** Yes, about 3 times. It also does not matter for this page: **neither version missed a block**, and both use a tiny
 part of the time available. A 128-sample block at 48 kHz lasts 2,667 µs. In the run below, the slowest block of either took about 320 µs.
